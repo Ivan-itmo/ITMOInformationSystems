@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
+  <hashTree>
+    <TestPlan guiclass="TestPlanGui" testclass="TestPlan" testname="Маршруты: конкурентные операции" enabled="true"><boolProp name="TestPlan.functional_mode">false</boolProp><boolProp name="TestPlan.serialize_threadgroups">false</boolProp></TestPlan>
+    <hashTree>
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Два пользователя" enabled="true">
+        <stringProp name="ThreadGroup.num_threads">2</stringProp><stringProp name="ThreadGroup.ramp_time">1</stringProp><boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp><stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController"><boolProp name="LoopController.continue_forever">false</boolProp><stringProp name="LoopController.loops">1</stringProp></elementProp>
+      </ThreadGroup>
+      <hashTree>
+        <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="Проверка CRUD, импорта и гонок" enabled="true">
+          <stringProp name="scriptLanguage">groovy</stringProp><stringProp name="parameters"></stringProp><stringProp name="filename"></stringProp>
+          <stringProp name="script"><![CDATA[
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+
+def base = props.get('baseUrl', 'http://localhost:8080/routes/api')
+def user = ctx.getThreadNum() == 0 ? 'admin' : 'user'
+def pass = props.get(user + 'Password', '')
+def auth = (user + ':' + pass).getBytes('UTF-8').encodeBase64().toString()
+def shared = props.computeIfAbsent('routes.test.shared', { new java.util.concurrent.ConcurrentHashMap() })
+def barrier = shared.computeIfAbsent('barrier', { new CyclicBarrier(2) })
+def run = shared.computeIfAbsent('run', { UUID.randomUUID().toString() })
+def sync = { barrier.await(30, TimeUnit.SECONDS) }
+def request = { method, path, body ->
+    def c = new URL(base + path).openConnection()
+    c.requestMethod = method; c.connectTimeout = 10000; c.readTimeout = 30000
+    c.setRequestProperty('Authorization', 'Basic ' + auth)
+    c.setRequestProperty('Content-Type', 'application/json')
+    if (body != null) { c.doOutput = true; c.outputStream.withWriter('UTF-8') { it << JsonOutput.toJson(body) } }
+    int status = c.responseCode
+    def stream = status < 400 ? c.inputStream : c.errorStream
+    String text = stream == null ? '' : stream.getText('UTF-8')
+    def data = text ? new JsonSlurper().parseText(text) : null
+    [status: status, data: data]
+}
+try {
+    assert pass : 'Передайте -JadminPassword и -JuserPassword'
+    def location = request('POST', '/locations', [x: 1, y: 2, z: 3])
+    assert location.status == 200 : location
+    def route = [name: 'race-' + run, coordinates: [x: 1, y: 2], fromLocationId: null, toLocationId: location.data.id, distance: 10, rating: 1]
+    sync()
+    def created = request('POST', '/routes', route)
+    shared.put('create-' + user, created.status)
+    if (created.status == 200) shared.put('id', created.data.id)
+    sync()
+    assert [shared.get('create-admin'), shared.get('create-user')].sort() == [200, 409]
+    def id = shared.get('id')
+    def initial = request('GET', '/routes/' + id, null)
+    assert initial.status == 200
+    def update = [name: 'race-' + run, coordinates: [x: 1, y: 2], fromLocationId: initial.data.from?.id, toLocationId: initial.data.to.id, distance: ctx.getThreadNum() + 20, rating: 1, expectedState: initial.data]
+    sync()
+    def changed = request('PUT', '/routes/' + id, update)
+    shared.put('update-' + user, changed.status)
+    sync()
+    assert [shared.get('update-admin'), shared.get('update-user')].sort() == [200, 409]
+    sync()
+    def deleted = request('DELETE', '/routes/' + id, null)
+    shared.put('delete-' + user, deleted.status)
+    sync()
+    assert [shared.get('delete-admin'), shared.get('delete-user')].sort() == [204, 404]
+    def prefix = 'import-' + run + '-' + user
+    def one = [name: prefix, coordinates: [x: 1, y: 2], to: [x: 1, y: 2, z: 3], distance: 1, rating: 1]
+    def bad = [name: prefix + '-bad', coordinates: [x: 1, y: 2], to: [x: 1, y: 2, z: 3], distance: -1, rating: 1]
+    assert request('POST', '/routes/import', [one, bad]).status == 422
+    def absent = request('GET', '/routes?filter=' + prefix, null)
+    assert absent.status == 200 && absent.data.total == 0
+    assert request('POST', '/routes/import', [one]).status == 200
+    def present = request('GET', '/routes?filter=' + prefix, null)
+    assert present.status == 200 && present.data.total == 1
+    SampleResult.setResponseData('Все проверки пройдены: ' + user, 'UTF-8')
+} catch (Throwable e) {
+    SampleResult.setSuccessful(false); SampleResult.setResponseMessage(e.toString()); SampleResult.setResponseData(e.toString(), 'UTF-8')
+}
+          ]]></stringProp>
+        </JSR223Sampler><hashTree/>
+      </hashTree>
+    </hashTree>
+  </hashTree>
+</jmeterTestPlan>

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Routes</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <nav>
+        <button data-view="routes" class="active">Маршруты</button>
+        <button data-view="locations">Локации</button>
+        <button data-view="operations">Операции</button>
+    </nav>
+    <p id="appError" class="error" role="alert"></p>
+    <form id="importForm">
+        <label>Импорт маршрутов (JSON): <input id="importFile" type="file" accept=".json,application/json" required></label>
+        <button type="submit">Импортировать</button>
+        <span id="importResult" role="status"></span>
+    </form>
+    <details><summary>История импорта</summary>
+        <button id="loadImports" type="button">Обновить</button>
+        <table><thead><tr><th>ID</th><th>Статус</th><th>Пользователь</th><th>Добавлено</th><th>Начало</th><th>Ошибка</th></tr></thead><tbody id="importHistory"></tbody></table>
+    </details>
+    <main id="views"></main>
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>
